@@ -30,6 +30,21 @@ else
   echo "$(adddate) ERROR: No OpenVPN config found in `pwd`/${SERVER}.${PROTOCOL,,}.ovpn. Exiting."
   exit 1
 fi
+# A pool of logins: one Secret mounted at CREDENTIALS_DIR with numbered pairs (username-0, password-0,
+# username-1, ...). Proxy PROXY_INDEX (a StatefulSet pod's index) uses its own pair, so adding a proxy is
+# adding a pair. A missing pair stops this proxy rather than letting it borrow another's login.
+if [ -n "${CREDENTIALS_DIR:-}" ]; then
+  index="${PROXY_INDEX:-0}"
+  if [ -s "$CREDENTIALS_DIR/username-$index" ] && [ -s "$CREDENTIALS_DIR/password-$index" ]; then
+    USERNAME="$(cat "$CREDENTIALS_DIR/username-$index")"
+    PASSWORD="$(cat "$CREDENTIALS_DIR/password-$index")"
+    echo "$(adddate) INFO: Using login $index from $CREDENTIALS_DIR"
+  else
+    echo "$(adddate) ERROR: No username-$index / password-$index in $CREDENTIALS_DIR. Exiting"
+    sleep 60
+    exit 1
+  fi
+fi
 if [ -n "$USERNAME" -a -n "$PASSWORD" ]; then
   echo "$USERNAME" > auth.conf
   echo "$PASSWORD" >> auth.conf
