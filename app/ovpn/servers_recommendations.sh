@@ -5,9 +5,64 @@
 #Env
 JSON_FILE=/tmp/servers_recommendations.json
 JSON_FILE_SERVER_COUNTRIES=/tmp/servers_countries
+COUNTRIES_URL="${COUNTRIES_URL:-https://api.nordvpn.com/v1/servers/countries}"
+SERVERS_URL="${SERVERS_URL:-https://api.nordvpn.com/v1/servers}"
+
+# CITIES spreads the exit across a country's cities instead of NordVPN's recommendations, which are the
+# servers nearest to the client: for us that was 20 servers in a single city, in 3 subnets, so every
+# rotation landed back in the same few address blocks (2026-12-10). Each rotation picks a city
+# at random, every city equally likely whatever its server count, never the one it just left, then a
+# random server there under the LOAD limit. CITIES=all uses every city in COUNTRY; a comma-separated
+# list ("Chicago, Dallas") limits it to those, e.g. to keep two proxies on the same account apart.
+pick_server_by_city() {
+    local max_load="${LOAD:-75}" protocol="${PROTOCOL,,}" country_id previous_city="" city="" server="" fields
+    country_id="$(curl -s -m 30 "$COUNTRIES_URL" | jq --arg c "${COUNTRY^^}" '.[] | select(.code == $c) | .id')"
+    if [ -z "$country_id" ]; then
+        echo "$(adddate) ERROR: CITIES needs COUNTRY set to a NordVPN country code (e.g. us), got '${COUNTRY}'"
+        return 1
+    fi
+    fields='fields%5Bservers.hostname%5D&fields%5Bservers.name%5D&fields%5Bservers.load%5D&fields%5Bservers.station%5D&fields%5Bservers.status%5D&fields%5Bservers.locations.country.city.name%5D'
+    curl -s -m 60 "$SERVERS_URL?limit=10000&filters%5Bcountry_id%5D=$country_id&filters%5Bservers_technologies%5D%5Bidentifier%5D=openvpn_$protocol&$fields" -o $JSON_FILE
+    # Online, under the load limit, in one of the wanted cities, with an OpenVPN config we can use.
+    ls /app/ovpn/config/ovpn_$protocol/ | sed "s/\.$protocol\.ovpn\$//" | jq -R . | jq -s 'map({(.): true}) | add // {}' > /tmp/nordvpn_configs.json
+    jq --argjson max "$max_load" --arg cities "$CITIES" --slurpfile have /tmp/nordvpn_configs.json '
+        ($cities | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $want
+        | [.[] | select(.status == "online" and .load < $max and $have[0][.hostname])
+               | .city = .locations[0].country.city.name
+               | (.city | ascii_downcase) as $c
+               | select($want | any(.[]; . == "all" or . == $c))]' $JSON_FILE > /tmp/nordvpn_candidates.json
+    [ -f /tmp/nordvpn_city ] && previous_city="$(cat /tmp/nordvpn_city)"
+    # Any wanted city but the one we're leaving; that one only when it is the only city left.
+    city="$(jq -r --arg prev "$previous_city" '[.[].city] | unique | map(select(. != $prev)) as $others
+        | (if ($others | length) > 0 then $others else [.[] | select(. == $prev)] end) | .[]' /tmp/nordvpn_candidates.json | shuf -n 1)"
+    if [ -z "$city" ]; then
+        echo "$(adddate) ERROR: no online server under load $max_load in CITIES='$CITIES' ($COUNTRY)"
+        return 1
+    fi
+    server="$(jq -c --arg city "$city" '.[] | select(.city == $city)' /tmp/nordvpn_candidates.json | shuf -n 1)"
+    export SERVER="$(echo "$server" | jq -r .hostname)"
+    export SERVERNAME="$(echo "$server" | jq -r .name) ($city)"
+    export LOAD="$(echo "$server" | jq -r .load)"
+    export UPDATED_AT=""
+    export IP="$(echo "$server" | jq -r .station)"
+    if [ -z "$SERVER" ] || [ "$SERVER" = null ]; then
+        echo "$(adddate) ERROR: no server picked in $city"
+        return 1
+    fi
+    echo "$city" > /tmp/nordvpn_city
+    echo "$SERVER"
+    echo "$SERVER" > /tmp/nordvpn_hostname
+}
+
+if [[ ! -v SERVER && -n "${CITIES:-}" ]]; then
+    echo "$(adddate) INFO: Picking a random city from CITIES=$CITIES ($COUNTRY)"
+    if ! pick_server_by_city; then
+        sleep 30  # runit reruns us straight away: don't hammer the API while it's down
+        return 1 2>/dev/null || exit 1
+    fi
 
 # If no server was set, choose the best
-if [[ ! -v SERVER ]]; then
+elif [[ ! -v SERVER ]]; then
     echo "$(adddate) INFO: SERVER has not been set, choosing best for you."
     QUERY_PARAM='?'
     if [ -z "$RANDOM_TOP" ]

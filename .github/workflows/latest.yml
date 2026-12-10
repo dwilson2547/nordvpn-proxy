@@ -28,6 +28,10 @@ jobs:
         run: echo ${{ steps.buildx.outputs.name }}
       - name: Available platforms
         run: echo ${{ steps.buildx.outputs.platforms }}
+      # A tag per commit as well, so the cluster can pin an exact build instead of following latest.
+      - name: Short commit
+        id: vars
+        run: echo "sha=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
       - name: Build and push
         uses: docker/build-push-action@v2
         with:
@@ -37,3 +41,4 @@ jobs:
           push: true
           tags: |
             dwilson2547/nordvpn-proxy:latest
+            dwilson2547/nordvpn-proxy:sha-${{ steps.vars.outputs.sha }}

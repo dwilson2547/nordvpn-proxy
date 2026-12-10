@@ -1,6 +1,6 @@
 #!/bin/bash
 # Move to a different exit server. Stopping openvpn makes runit rerun /app/ovpn/run, which picks a fresh
-# server from the recommendations (servers_recommendations.sh skips the one we're leaving). Without this
+# server (servers_recommendations.sh skips the one we're leaving, and with CITIES the city). Without this
 # the exit only changed when the tunnel died: one IP carried every scraper for days until Cloudflare
 # banned it (2026-10-29).
 

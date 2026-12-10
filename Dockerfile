@@ -11,6 +11,7 @@ ENV OVPN_FILES="https://downloads.nordcdn.com/configs/archives/servers/ovpn.zip"
     USERNAME="" \
     PASSWORD="" \
     COUNTRY="" \
+    CITIES="" \
     LOAD=75 \
     RANDOM_TOP="20" \
     ROTATE_CRON="*/20 * * * *" \
